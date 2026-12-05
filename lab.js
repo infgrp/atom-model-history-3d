@@ -982,7 +982,7 @@ const TABS = {
         <div class="man"><span>n</span><input type="range" id="nSl" min="1" max="6" step="0.05" value="4.3"></div><div id="nOut" class="eq"></div>
         <p style="font-size:12.5px">밀대를 움직이면 시간이 멈추고, 파동이 열 바퀴 겹친 모습을 보여 준다. 정수일 때만 남는다.</p></section>
       ${stagesCard()}
-      ${eqCard("식", [[H`\lambda = \frac{h}{p} = \frac{h}{mv},\quad h = 6.63\times10^{-34}\ \text{J·s}`, "드브로이 파장"], [H`2\pi r = n\lambda`, "정상파 조건"], [H`2\pi r = n\frac{h}{mv}\ \Rightarrow\ mvr = n\frac{h}{2\pi}`, "보어의 양자 조건이 나온다"]])}
+      ${eqCard("식", [[H`\lambda = \frac{h}{p} = \frac{h}{mv},\quad h = 6.63\times10^{-34}\ \text{J}\cdot\text{s}`, "드브로이 파장"], [H`2\pi r = n\lambda`, "정상파 조건"], [H`2\pi r = n\frac{h}{mv}\ \Rightarrow\ mvr = n\frac{h}{2\pi}`, "보어의 양자 조건이 나온다"]])}
       ${okNo(["보어의 양자 조건 $mvr = n\\dfrac{h}{2\\pi}$ 의 이유", "전자의 회절과 간섭(1927년 실험으로 확인)", "전자 현미경의 원리"],
         ["전자가 여전히 평평한 <b>원 궤도</b>를 돈다고 본다", "전자가 둘 이상인 원자는 계산하지 못한다", "파동이 무엇을 뜻하는지(확률) 설명하지 못한다"])}
       <section class="card"><h3>관련된 사실</h3>
