@@ -35,7 +35,7 @@ function wl2rgb(w) {
 const wlHex = (nm) => "#" + wl2rgb(nm).map((v) => Math.round(clamp(v) * 255).toString(16).padStart(2, "0")).join("");
 let TRASH = [];
 const keep = (x) => { TRASH.push(x); return x; };
-function sweep() { TRASH.forEach((x) => { try { x.dispose(); } catch (e) { /* 무시 */ } }); TRASH = []; PTS.length = 0; }
+function sweep() { TRASH.forEach((x) => { try { x.dispose(); } catch (e) { /* 무시 */ } }); TRASH = []; PTS.length = 0; const L = $("elad"); if (L) L.style.display = "none"; stars(); }
 function emat(hex, a = 1) { const m = keep(new B.StandardMaterial("em", scene)); m.disableLighting = true; m.emissiveColor = C3.FromHexString(hex); m.diffuseColor = C3.Black(); m.specularColor = C3.Black(); if (a < 1) m.alpha = a; m.backFaceCulling = false; return m; }
 function ball(d, pos, mat, info, seg = 20) { const m = B.MeshBuilder.CreateSphere("b", { diameter: d, segments: seg }, scene); m.material = mat; m.position.copyFrom(pos); if (info) m.metadata = { info }; else m.isPickable = false; return m; }
 function ring(r, c, mat, th = 0.035, info) { const m = B.MeshBuilder.CreateTorus("rg", { diameter: 2 * r, thickness: th * 2, tessellation: Math.max(48, Math.round(r * 40)) }, scene); m.rotation.x = Math.PI / 2; m.position.copyFrom(c); m.material = mat; if (info) m.metadata = { info }; else m.isPickable = false; return m; }
@@ -99,6 +99,20 @@ function pts(pos, col, size, alpha = 1) {
   };
   return m;
 }
+function wribbon(n, mat) {   // 기준 원과 물결 사이를 채우는 막
+  const a = [], b = []; for (let i = 0; i < n; i++) { a.push(new V(i * 0.01, 0, 0)); b.push(new V(i * 0.01, 0.01, 0)); }
+  const m = B.MeshBuilder.CreateRibbon("wr", { pathArray: [a, b], updatable: true, sideOrientation: B.Mesh.DOUBLESIDE }, scene);
+  m.material = mat; m.isPickable = false; m.alwaysSelectAsActiveMesh = true; m._pa = [a, b]; if (glow) glow.addExcludedMesh(m); return m;
+}
+function setRibbon(m, fn) { const [a, b] = m._pa; for (let i = 0; i < a.length; i++) fn(i, a[i], b[i], a.length); B.MeshBuilder.CreateRibbon("wr", { pathArray: m._pa, instance: m }); }
+function stars() {   // 먼 별빛 배경(모든 탭)
+  const N = 2400, P = new Float32Array(N * 3), C = new Float32Array(N * 4);
+  for (let i = 0; i < N; i++) {
+    const d = randDir(), r = 260 + 120 * hsh(i, 2), w = hsh(i, 3), c = w < 0.15 ? [1, 0.85, 0.7] : w < 0.3 ? [0.7, 0.85, 1] : [0.9, 0.93, 1];
+    P.set([40 + d.x * r, d.y * r, d.z * r], i * 3); C.set([c[0], c[1], c[2], 0.35 + 0.65 * hsh(i, 4) ** 3], i * 4);
+  }
+  return pts(P, C, 1.3, 0.85);
+}
 function tabAt(arr, s) { const j = clamp(s / 0.02, 0, arr.length / 2 - 1.001), i = Math.floor(j), f = j - i; return v3(lerp(arr[2 * i], arr[2 * i + 2], f), lerp(arr[2 * i + 1], arr[2 * i + 3], f), 0); }
 const wwin = (a, b, f) => () => (NW.man == null && TL.t >= a && TL.t < b ? f() : null), qwin = (a, b, f) => () => (!NQ.man && TL.t >= a && TL.t < b ? f() : null);
 const showAll = (list, on) => list.forEach((m) => m.setEnabled(on));
@@ -141,6 +155,28 @@ function cloud(key, N, S, c, o = {}) {   // 확률 밀도 |ψ|² 를 따르는 �
   }
   return pts(pos.subarray(0, i * 3), col.subarray(0, i * 4), o.size ?? 0.1, o.alpha ?? 0.5);
 }
+function orbSurf(key, S, c, o = {}) {   // 확률 90%를 감싸는 경계면(색 = 파동 함수의 부호)
+  const [n, l, a] = ORB[key], R = RNL[n + "," + l], Y = ANG[a], rmax = [0, 9, 22, 36][n], cdf = radialCDF(n, l), vals = [];
+  let guard = 0; while (vals.length < 5000 && guard++ < 300000) { const r = sampleR(cdf), d = randDir(), y = Y(d.x, d.y, d.z); if (rnd() > y * y) continue; vals.push(Math.abs(R(r) * y)); }
+  vals.sort((p, q) => p - q); const thr = vals[Math.floor(vals.length * (o.q ?? 0.1))], NT = 60, NP = 120, paths = [];
+  for (let i = 0; i <= NT; i++) {
+    const th = (Math.PI * i) / NT, path = [];
+    for (let j = 0; j < NP; j++) {
+      const ph = (2 * Math.PI * j) / NP, dx = Math.sin(th) * Math.cos(ph), dy = Math.sin(th) * Math.sin(ph), dz = Math.cos(th), y = Math.abs(Y(dx, dy, dz));
+      let rr = 0;
+      if (y > 1e-5) for (let r = rmax; r > 0; r -= 0.1) if (Math.abs(R(r)) * y >= thr) { let lo = r, hi = r + 0.1; for (let k = 0; k < 10; k++) { const m = (lo + hi) / 2; if (Math.abs(R(m)) * y >= thr) lo = m; else hi = m; } rr = lo; break; }
+      path.push(new V(dx * rr * S, dz * rr * S, dy * rr * S));
+    }
+    paths.push(path);
+  }
+  const m = B.MeshBuilder.CreateRibbon("os", { pathArray: paths, closePath: true, sideOrientation: B.Mesh.DOUBLESIDE }, scene);
+  const P = m.getVerticesData(B.VertexBuffer.PositionKind), C = new Float32Array((P.length / 3) * 4), cP = o.cP || PH_P, cM = o.cM || PH_M;
+  for (let i = 0; i < P.length / 3; i++) { const x = P[i * 3] / S, yb = P[i * 3 + 1] / S, z = P[i * 3 + 2] / S, r = Math.hypot(x, yb, z) || 1e-6, cc = R(r) * Y(x / r, z / r, yb / r) >= 0 ? cP : cM; C.set([cc[0], cc[1], cc[2], 1], i * 4); }
+  m.setVerticesData(B.VertexBuffer.ColorKind, C); m.useVertexColors = true; m.hasVertexAlpha = false;
+  const mat = keep(new B.StandardMaterial("osm", scene)); mat.diffuseColor = C3.White(); mat.specularColor = new C3(0.5, 0.5, 0.5); mat.specularPower = 40; mat.emissiveColor = new C3(0.32, 0.32, 0.32); mat.alpha = o.alpha ?? 0.3; mat.backFaceCulling = false;
+  m.material = mat; m.position.copyFrom(c); m.isPickable = false; m._spin = true; if (glow) glow.addExcludedMesh(m);
+  return m;
+}
 const Pr = (key, r) => { const [n, l] = ORB[key]; return r * r * RNL[n + "," + l](r) ** 2; };
 
 // ═════════════════════════ ① 한눈에 보기 ═════════════════════════
@@ -164,6 +200,9 @@ function buildAll() {
   OX.forEach((x, k) => {
     const ped = B.MeshBuilder.CreateCylinder("ped", { diameterTop: 7, diameterBottom: 7.6, height: 0.5, tessellation: 64 }, scene);
     ped.position.set(x, -5.6, 0); ped.material = M("#1b2943", { e: 0.3, s: 0.5 }); ped.isPickable = false;
+    const rim = ring(3.55, v3(x, -5.34, 0), emat("#7fe7ff", 0.9), 0.05); rim.rotation.x = 0;
+    const beam = B.MeshBuilder.CreateCylinder("beam", { diameterTop: 5.2, diameterBottom: 7, height: 10, tessellation: 48, cap: B.Mesh.NO_CAP }, scene);
+    beam.position.set(x, -0.35, 0); beam.material = emat("#4aa8ff", 0.045); beam.isPickable = false; if (glow) glow.addExcludedMesh(beam);
     tag(`<b>${names[k][0]}</b> · ${names[k][1]}`, v3(x, -6.9, 0), "big");
     tube([v3(x, -6.0, 0), v3(x, -7.9, 0), v3(YR(names[k][1]), -9.7, 0)], () => 0.035, lineM);
   });
@@ -180,6 +219,7 @@ function buildAll() {
     tube(path, () => 0.025, emat("#3e6a99"));
     NA.rB.push(mtx); NA.rE.push(ball(0.34, c0, emat(COL.e), INFO.electron));
   }
+  NA.rT = [0, 1, 2].map(() => wtube(40, 0.05, emat(COL.e, 0.75)));
   // 보어: 정해진 궤도
   const c1 = v3(OX[1], OY); NA.c1 = c1;
   ball(0.5, c1, emat(COL.p), INFO.proton);
@@ -189,24 +229,26 @@ function buildAll() {
   // 드브로이: 궤도 둘레의 정상파
   const c2 = v3(OX[2], OY); NA.c2 = c2;
   ball(0.5, c2, emat(COL.p), INFO.proton); ring(3.2, c2, emat("#2d4b78"), 0.02);
-  NA.dW = wtube(161, 0.07, emat("#7fe7ff"));
+  NA.dW = wtube(161, 0.07, emat("#7fe7ff")); NA.dR = wribbon(161, emat("#7fe7ff", 0.2));
   // 현대: 전자 구름
   const c3 = v3(OX[3], OY);
   ball(0.22, c3, emat(COL.p));
-  NA.q = [cloud("2pz", 6000, 0.62, c3, { alpha: 0.45, size: 0.09 }), cloud("1s", 2500, 0.62, c3, { alpha: 0.4, size: 0.09 })];
+  NA.q = [cloud("2pz", 9000, 0.62, V.Zero(), { alpha: 0.42, size: 0.09 }), cloud("1s", 3500, 0.62, V.Zero(), { alpha: 0.4, size: 0.09 }), orbSurf("2pz", 0.62, V.Zero(), { alpha: 0.22 })];
+  NA.q.forEach((m) => m.position.copyFrom(c3));
   const pick = ball(6, c3, M("#000000", { a: 0.001 }), INFO.cloud); pick.visibility = 0.001;
 }
 function updAll(t, dt) {
   WT += dt;
   const c0 = v3(OX[0], OY);
-  NA.rE.forEach((e, k) => { const a = WT * (1.6 - 0.25 * k) + k * 2.1; e.position.copyFrom(V.TransformCoordinates(v3(3.6 * Math.cos(a), 1.7 * Math.sin(a), 0), NA.rB[k]).addInPlace(c0)); });
+  const rp = (k, a) => V.TransformCoordinates(v3(3.6 * Math.cos(a), 1.7 * Math.sin(a), 0), NA.rB[k]).addInPlace(c0);
+  NA.rE.forEach((e, k) => { const a = WT * (1.6 - 0.25 * k) + k * 2.1; e.position.copyFrom(rp(k, a)); setTube(NA.rT[k], (i, p, n) => p.copyFrom(rp(k, a - (n - 1 - i) * 0.045))); });
   const p = WT % 4, n = p < 1.6 || p >= 3.4 ? 3 : 2, a = WT * (n === 3 ? 0.8 : 1.9), r = 0.45 * n * n;
   NA.bE.position.set(NA.c1.x + r * Math.cos(a), NA.c1.y + r * Math.sin(a), 0);
   NA.bR.forEach((m, k) => (m.material.emissiveColor = C3.FromHexString(k + 1 === n ? "#9cc4ff" : "#4a6699")));
   if (p >= 1.6 && p < 3.2) { const d = v3(Math.cos(a), Math.sin(a), 0), s = (p - 1.6) * 6; NA.bP1.place(NA.c1.add(d.scale(r + s)), d); } else NA.bP1.hide();
   if (p >= 2.4 && p < 3.4) { const a2 = WT * 1.9, d = v3(Math.cos(a2 + 2.2), Math.sin(a2 + 2.2), 0), s = (3.4 - p) * 6; NA.bP2.place(NA.c1.add(d.scale(1.8 + s)), d.scale(-1)); } else NA.bP2.hide();
-  setTube(NA.dW, (i, q, m) => { const f = (i / (m - 1)) * 2 * Math.PI, rr2 = 3.2 + 0.5 * Math.sin(4 * f) * Math.cos(3 * WT); q.set(NA.c2.x + rr2 * Math.cos(f), NA.c2.y + rr2 * Math.sin(f), 0); });
-  NA.q.forEach((m) => (m.rotation.y = 0));
+  ringWave(NA.dW, NA.c2, 3.2, 4, 0.5, 3 * WT, 1, 1, NA.dR);
+  NA.q.forEach((m) => (m.rotation.y = 0.35 * WT));
 }
 
 // ═════════════════════════ ② 러더포드 모형 ═════════════════════════
@@ -244,12 +286,20 @@ function trajTable(y0, model) {
 function buildRuth() {
   sweep(); NR.haze = [];
   // ── 실험 장치 ──
-  const lead = B.MeshBuilder.CreateBox("lead", { width: 2.6, height: 2.6, depth: 2.6 }, scene); lead.position.set(-14.6, 0, 0); lead.material = M("#5b6577", { e: 0.15, s: 0.25 }); lead.metadata = { info: INFO.lead };
+  const lead = B.MeshBuilder.CreateBox("lead", { width: 2.6, height: 2.6, depth: 2.6 }, scene); lead.position.set(-14.6, 0, 0); lead.material = M("#3a4150", { e: 0.12, s: 0.7 }); lead.metadata = { info: INFO.lead };
   const hole = B.MeshBuilder.CreateDisc("hole", { radius: 0.3, tessellation: 24 }, scene); hole.rotation.y = -Math.PI / 2; hole.position.set(-13.28, 0, 0); hole.material = emat("#ffd24a"); hole.isPickable = false;
   const foil = B.MeshBuilder.CreateBox("foil", { width: 0.06, height: 3.6, depth: 3.6 }, scene); foil.material = M(COL.gold, { e: 0.5, s: 0.9 }); foil.metadata = { info: INFO.foil };
   const top = [], bot = [], g = 0.09 * Math.PI;
   for (let k = 0; k <= 140; k++) { const ph = -Math.PI + g + ((2 * Math.PI - 2 * g) * k) / 140; top.push(v3(RS.R * Math.cos(ph), 2.4, RS.R * Math.sin(ph))); bot.push(v3(RS.R * Math.cos(ph), -2.4, RS.R * Math.sin(ph))); }
-  const scr = B.MeshBuilder.CreateRibbon("scr", { pathArray: [bot, top], sideOrientation: B.Mesh.DOUBLESIDE }, scene); scr.material = M("#3d9a6c", { a: 0.2, e: 0.4 }); scr.metadata = { info: INFO.screen };
+  const scr = B.MeshBuilder.CreateRibbon("scr", { pathArray: [bot, top], sideOrientation: B.Mesh.DOUBLESIDE }, scene); scr.material = M("#2f7d58", { a: 0.14, e: 0.35 }); scr.metadata = { info: INFO.screen };
+  tube(top, () => 0.06, emat("#6ff0b0")); tube(bot, () => 0.06, emat("#6ff0b0"));
+  const frM = M("#7a818f", { e: 0.15, s: 0.6 });
+  for (const [w, h, d, y, z] of [[0.18, 0.18, 4.0, 1.9, 0], [0.18, 0.18, 4.0, -1.9, 0], [0.18, 4.0, 0.18, 0, 1.9], [0.18, 4.0, 0.18, 0, -1.9]]) { const b = B.MeshBuilder.CreateBox("fr", { width: w, height: h, depth: d }, scene); b.position.set(0, y, z); b.material = frM; b.isPickable = false; }
+  const stand = B.MeshBuilder.CreateBox("st", { width: 0.4, height: 2.8, depth: 0.4 }, scene); stand.position.set(0, -3.3, 0); stand.material = frM; stand.isPickable = false;
+  { const phm = -0.75, dir = v3(Math.cos(phm), 0, Math.sin(phm)), q = new B.Quaternion(); B.Quaternion.FromUnitVectorsToRef(V.Up(), dir, q);
+    const tubeM = B.MeshBuilder.CreateCylinder("mic", { diameterTop: 0.55, diameterBottom: 0.8, height: 2.6, tessellation: 32 }, scene); tubeM.rotationQuaternion = q; tubeM.position.copyFrom(dir.scale(RS.R + 1.45)); tubeM.material = M("#2b3240", { e: 0.15, s: 0.9 }); tubeM.metadata = { info: INFO.micro };
+    const eye = B.MeshBuilder.CreateCylinder("eye", { diameter: 0.42, height: 0.6, tessellation: 24 }, scene); eye.rotationQuaternion = q.clone(); eye.position.copyFrom(dir.scale(RS.R + 3.0)); eye.material = M("#151a22", { s: 0.9 }); eye.isPickable = false;
+    tag("현미경", dir.scale(RS.R + 2.4).add(v3(0, 1.0, 0)), "dim"); }
   tag("방사선원 (납 상자)", v3(-14.6, 2.2, 0), "dim"); tag("금박", v3(0, 2.6, 0), "big"); tag("황화 아연 막 (섬광)", v3(0, 3.1, RS.R), "dim");
   NR.al = new Dyn(sphereM(8), RS.NA, COL.a, INFO.alpha, emat("#ffffff")); for (let i = 0; i < RS.NA; i++) NR.al.setCol(i, rgbOf(COL.a)); NR.al.flush(true);
   NR.hit = new Dyn(sphereM(6), 900, "#7dffa6", null, emat("#ffffff"));
@@ -279,8 +329,8 @@ function buildRuth() {
   }
   NR.NC = 36; NR.tabT = []; NR.tabR = []; NR.oc = [];
   for (let i = 0; i < NR.NC; i++) { const y0 = -8.4 + i * 0.48; NR.tabT.push(trajTable(y0, "T")); NR.tabR.push(trajTable(y0, "R")); NR.oc.push(hsh(i, 9) * 5.6); }
-  NR.cl = new Dyn(sphereM(8), NR.NC * 6, COL.a, INFO.alpha, emat("#ffffff"));
-  for (let i = 0; i < NR.NC * 6; i++) NR.cl.setCol(i, rgbOf(i % 6 ? "#c99a2e" : COL.a)); NR.cl.flush(true);
+  NR.cl = new Dyn(sphereM(8), NR.NC * 12, COL.a, INFO.alpha, emat("#ffffff"));
+  for (let i = 0; i < NR.NC * 12; i++) NR.cl.setCol(i, rgbOf(i % 12 ? "#c99a2e" : COL.a)); NR.cl.flush(true);
   tag("톰슨 원자: (+)전하가 고르게 퍼진 공", () => (TL.t < 7.2 ? v3(RQ.x, -9.3, 0) : null), "dim");
   tag("α 입자 다발 →", v3(RQ.x - 12, 9.4, 0), "dim");
   tag(H`금 원자핵: 양성자 79개 + 중성자 118개`, win(23, 28, () => v3(RQ.x, 0.36, 0)), "hot");
@@ -313,7 +363,7 @@ function updRuth(t, dt) {
   const TB = thom ? NR.tabT : NR.tabR;
   for (let i = 0; i < NR.NC; i++) {
     const s0 = (((t + NR.oc[i]) % 5.6) + 5.6) % 5.6;
-    for (let j = 0; j < 6; j++) { const s = s0 - j * 0.05, id = i * 6 + j; if (s < 0) { NR.cl.hide(id); continue; } NR.cl.set(id, tabAt(TB[i], s), null, j ? 0.17 * (1 - j / 7) : 0.24); }
+    for (let j = 0; j < 12; j++) { const s = s0 - j * 0.028, id = i * 12 + j; if (s < 0) { NR.cl.hide(id); continue; } NR.cl.set(id, tabAt(TB[i], s), null, j ? 0.18 * (1 - j / 13) : 0.26); }
   }
   NR.cl.flush();
   // 실험: α 입자
@@ -379,148 +429,263 @@ const NB = {};
 const BR = (n) => 0.5 * n * n, EN = (n) => (n >= 99 ? 0 : -13.6 / (n * n)), omega = (n) => (n >= 99 ? 0 : 6 / (n * n * n));
 const lamNm = (hi, lo) => 1239.84 / (EN(hi) - EN(lo));
 const SERIES = (nf) => (nf === 1 ? "라이먼 계열 (자외선)" : nf === 2 ? "발머 계열 (가시광선)" : nf === 3 ? "파셴 계열 (적외선)" : nf === 4 ? "브래킷 계열 (적외선)" : "적외선");
-const EVB = [{ t: 8, a: 1, b: 3 }, { t: 13, a: 3, b: 2 }, { t: 15.5, a: 2, b: 4 }, { t: 17, a: 4, b: 2 }, { t: 19, a: 2, b: 5 }, { t: 20.5, a: 5, b: 2 }, { t: 22.5, a: 2, b: 6 }, { t: 24, a: 6, b: 2 },
-  { t: 27, a: 2, b: 1 }, { t: 29, a: 1, b: 4 }, { t: 30.5, a: 4, b: 3 }, { t: 32, a: 3, b: 1 }, { t: 35.5, a: 1, b: 99 }, { t: 38, a: 99, b: 2 }, { t: 39.5, a: 2, b: 1 }];
-EVB.forEach((e) => { e.abs = e.b > e.a; e.nm = e.abs ? (e.b >= 99 ? 80 : lamNm(e.b, e.a)) : lamNm(e.a, e.b); });
+const PV = 9, PL = 7.5, PFAR = 24;   // 빛알의 속력·길이·나타나는 거리(화면 단위)
+const ease = (s) => { s = clamp(s); return s * s * (3 - 2 * s); };
+// 사건: 흡수는 t 에 빛알이 전자에 닿고 [t, t+d] 동안 올라간다. 방출은 [t, t+d] 동안 내려가고 t+d 에 빛알이 나간다.
+const EVB = [{ t: 8.8, pass: true, nm: 150 }, { t: 12, a: 1, b: 3 },
+  { t: 15.5, a: 3, b: 2 }, { t: 19, a: 2, b: 4 }, { t: 22, a: 4, b: 2 }, { t: 25, a: 2, b: 5 }, { t: 28, a: 5, b: 2 }, { t: 31, a: 2, b: 6 }, { t: 34, a: 6, b: 2 },
+  { t: 38.5, a: 2, b: 1 }, { t: 42.5, a: 1, b: 4 }, { t: 45.5, a: 4, b: 3 }, { t: 48.5, a: 3, b: 1 },
+  { t: 54.5, a: 1, b: 99, d: 2.6 }, { t: 59, a: 99, b: 2, d: 1.8 }, { t: 62.3, a: 2, b: 1 }];
+function prepEv(e) {
+  e.d = e.d ?? 0.7;
+  if (e.pass) { e.abs = true; e.dE = 1239.84 / e.nm; return e; }
+  e.abs = e.b > e.a;
+  if (e.b >= 99) { e.nm = 80; e.dE = 1239.84 / 80; e.ke = e.dE + EN(e.a); }
+  else { e.nm = e.abs ? lamNm(e.b, e.a) : lamNm(e.a, e.b); e.dE = Math.abs(EN(e.b) - EN(e.a)); }
+  return e;
+}
+EVB.forEach(prepEv);
+const bandOf = (nm) => (nm < 380 ? "자외선" : nm > 750 ? "적외선" : "가시광선");
 const HE_LINES = [[667.8, "#d0362e"], [587.6, "#ffd23a"], [501.6, "#3af08a"], [492.2, "#36e0c0"], [471.3, "#3a9cff"], [447.1, "#5a62ff"], [402.6, "#8a4cff"]];
 const ST_B = [
-  { n: "정해진 궤도만 허용된다", t0: 0, t1: 6, d: H`보어의 가정 ①: 전자는 각운동량이 $mvr = n\dfrac{h}{2\pi}$ 인 궤도에서만 돌고, 이때는 빛을 내지 않는다. 궤도 반지름은 $r_n = n^2 a_0$ 이다.` },
-  { n: "빛을 흡수해 들뜬다", t0: 6, t1: 12, d: H`보어의 가정 ②: 전자는 궤도 사이를 <b>건너뛸 때만</b> 빛을 흡수하거나 낸다. 에너지 차이 $E_3 - E_1 = 12.1\,\text{eV}$ 에 꼭 맞는 빛만 흡수해 $n=1$ 에서 $n=3$ 으로 올라간다.` },
-  { n: "발머 계열 — 눈에 보이는 선", t0: 12, t1: 26, d: H`들뜬 전자가 $n=2$ 로 떨어질 때 내는 빛이 <b>가시광선</b>이다: $656, 486, 434, 410\,\text{nm}$. 빛의 에너지 $hf = E_{n_i} - E_{n_f}$ 가 정해져 있으니 <b>선 스펙트럼</b>이 된다.` },
-  { n: "라이먼·파셴 계열", t0: 26, t1: 34, d: H`$n=1$ 로 떨어지면 에너지 차이가 커서 <b>자외선</b>(라이먼 계열), $n=3$ 으로 떨어지면 작아서 <b>적외선</b>(파셴 계열)이 나온다. 모두 보어의 식 하나로 계산된다.` },
-  { n: "이온화와 재결합", t0: 34, t1: 40, d: H`$13.6\,\text{eV}$ 보다 큰 에너지를 받으면 전자가 원자를 떠난다(<b>이온화</b>). 실제로 잰 수소의 이온화 에너지도 $13.6\,\text{eV}$ 이다. 전자가 다시 붙잡히면 그 차이만큼 빛을 낸다.` },
-  { n: "한계: 전자가 둘이면?", t0: 40, t1: 47, d: H`헬륨처럼 전자가 둘 이상인 원자는 보어 모형으로 스펙트럼을 맞게 계산할 수 없다. 정밀하게 보면 한 선이 여러 개로 갈라지는 것(미세 구조, 자기장 속의 제이만 효과)과 선의 밝기 차이도 설명하지 못한다. 왜 그 궤도만 허용되는지도 <b>가정</b>일 뿐이다.` }];
+  { n: "정해진 궤도만 허용된다", t0: 0, t1: 6, d: H`보어의 가정 ①: 전자는 각운동량이 $mvr = n\dfrac{h}{2\pi}$ 인 궤도에서만 돌고, 이때는 빛을 내지 않는다. 궤도 반지름은 $r_n = n^2 a_0$, 에너지는 $E_n = -\dfrac{13.6}{n^2}\,\text{eV}$ — 왼쪽 <b>에너지 사다리</b>의 가로줄이다.` },
+  { n: "흡수: 꼭 맞는 빛만 받는다", t0: 6, t1: 14.5, d: H`보어의 가정 ②: 전자는 궤도 사이를 <b>건너뛸 때만</b> 빛을 흡수하거나 낸다. 먼저 온 빛(8.27 eV)은 맞는 계단이 없어 <b>그냥 지나간다</b>. 다음 빛은 $E_3 - E_1 = 12.09\,\text{eV}$ 에 꼭 맞아 <b>흡수</b>되고, 전자가 $n=1$ 에서 $n=3$ 으로 올라간다.` },
+  { n: "방출: 발머 계열 — 눈에 보이는 선", t0: 14.5, t1: 37, d: H`들뜬 전자는 곧 아래 궤도로 떨어지며 에너지 차이만큼의 빛을 <b>방출</b>한다: $hf = E_{n_i} - E_{n_f}$. $n=2$ 로 떨어질 때의 빛이 <b>가시광선</b> $656, 486, 434, 410\,\text{nm}$ 이다. 같은 에너지의 빛을 흡수하면 거꾸로 올라간다 — 그래서 <b>흡수선과 방출선의 파장이 같다</b>.` },
+  { n: "라이먼·파셴 계열", t0: 37, t1: 51.5, d: H`$n=1$ 로 떨어지면 에너지 차이가 커서 <b>자외선</b>(라이먼 계열), $n=3$ 으로 떨어지면 작아서 <b>적외선</b>(파셴 계열)이 나온다. 계단의 높이 차이가 클수록 빛의 파장이 짧다: $\lambda = \dfrac{hc}{\Delta E}$.` },
+  { n: "이온화와 재결합", t0: 51.5, t1: 65, d: H`$13.6\,\text{eV}$ 보다 큰 빛(80 nm, 15.5 eV)을 흡수하면 전자가 원자를 떠난다(<b>이온화</b>). 남는 1.9 eV는 전자의 운동 에너지가 된다. 자유 전자가 다시 붙잡히면(<b>재결합</b>) 그 차이만큼 빛을 낸다.` },
+  { n: "한계: 전자가 둘이면?", t0: 65, t1: 72, d: H`헬륨처럼 전자가 둘 이상인 원자는 보어 모형으로 스펙트럼을 맞게 계산할 수 없다. 정밀하게 보면 한 선이 여러 개로 갈라지는 것(미세 구조, 자기장 속의 제이만 효과)과 선의 밝기 차이도 설명하지 못한다. 왜 그 궤도만 허용되는지도 <b>가정</b>일 뿐이다.` }];
 const HEC = v3(70, 0, 0);
-const CAM_B = [[v3(0, 0, 0), 46, -Math.PI / 2, 1.28], [v3(0, 0, 0), 22, -Math.PI / 2, 1.35], [v3(0, 0, 0), 46, -Math.PI / 2, 1.3], [v3(0, 0, 0), 34, -Math.PI / 2, 1.33], [v3(0, 0, 0), 56, -Math.PI / 2, 1.3], [HEC.clone(), 15, -Math.PI / 2 - 0.2, 1.3]];
-function bohrState(t) {
-  let n = 1, ang = 0, last = 0, ev = null;
-  for (const e of EVB) { if (e.t > t) break; ang += omega(n) * (e.t - last); last = e.t; n = e.b; ev = e; }
-  return { n, ang: ang + omega(n) * (t - last), ev };
+const CAM_B = [[v3(-6, 0, 0), 52, -Math.PI / 2, 1.3], [v3(-3, 0, 0), 24, -Math.PI / 2, 1.32], [v3(-6, 0, 0), 52, -Math.PI / 2, 1.3], [v3(-4, 0, 0), 36, -Math.PI / 2, 1.32], [v3(-7, 0, 0), 62, -Math.PI / 2, 1.3], [HEC.clone(), 15, -Math.PI / 2 - 0.2, 1.3]];
+// 전자의 위치·에너지를 미리 계산해 둔 표 (1/120 s 간격)
+function bohrTable(evs, n0, dur, a0 = 0) {
+  const h = 1 / 120, N = Math.ceil(dur / h) + 2, X = new Float32Array(N), Y = new Float32Array(N), E = new Float32Array(N), on = new Uint8Array(N), ev = evs.filter((e) => !e.pass);
+  let ang = a0, n = n0, k = 0, ke = 0;
+  for (let i = 0; i < N; i++) {
+    const t = i * h;
+    while (k < ev.length && t >= ev[k].t + ev[k].d) { n = ev[k].b; if (ev[k].ke) ke = ev[k].ke; k++; }
+    const e = k < ev.length && t >= ev[k].t ? ev[k] : null;
+    let r, en, vis = 1, free = false;
+    if (!e) { if (n >= 99) { r = 45; en = ke; vis = 0; free = true; } else { r = BR(n); en = EN(n); } }
+    else {
+      const s = (t - e.t) / e.d;
+      if (e.b >= 99) { r = BR(e.a) + 42 * s * s; en = lerp(EN(e.a), e.ke, ease(s / 0.35)); free = s > 0.08; vis = r < 42 ? 1 : 0; }
+      else if (e.a >= 99) { const u = clamp(s / 0.8); r = lerp(40, BR(e.b), 1 - (1 - u) * (1 - u)); en = lerp(0, EN(e.b), ease((s - 0.8) / 0.2)); free = s < 0.8; }
+      else { const u = ease(s); r = lerp(BR(e.a), BR(e.b), u); en = lerp(EN(e.a), EN(e.b), u); }
+    }
+    if (!free) ang += (6 / Math.pow(2 * r, 1.5)) * h;
+    X[i] = r * Math.cos(ang); Y[i] = r * Math.sin(ang); E[i] = en; on[i] = vis;
+  }
+  return { h, N, X, Y, E, on };
+}
+function bAt(tb, t) { const f = clamp(t / tb.h, 0, tb.N - 1.001), i = Math.floor(f), u = f - i; return { x: lerp(tb.X[i], tb.X[i + 1], u), y: lerp(tb.Y[i], tb.Y[i + 1], u), E: lerp(tb.E[i], tb.E[i + 1], u), on: tb.on[i] }; }
+function prepRays(evs, tb) {
+  evs.forEach((e) => {
+    if (e.abs) { const q = bAt(tb, e.t), a = Math.atan2(q.y, q.x) + 0.55; e.pT = v3(q.x, q.y, 0); e.dIn = v3(Math.cos(a), Math.sin(a), 0); }
+    else { const q = bAt(tb, e.t + e.d), a = Math.atan2(q.y, q.x) - 0.45; e.pE = v3(q.x, q.y, 0); e.dOut = v3(Math.cos(a), Math.sin(a), 0); }
+  });
+}
+class Ray {   // 빛알: 반직선 위의 한 구간에 그리는 물결(파장에 맞는 색)
+  constructor(nm) { this.nm = nm; this.lv = 0.3 * Math.pow(nm / 100, 0.5); this.m = wtube(160, 0.1, emat(wlHex(nm))); this.m.setEnabled(false); }
+  draw(p0, d, a, b, tail) {   // 기준점 p0 에서 방향 d 로 잰 [a, b] 구간, 물결의 꼬리 위치 tail
+    if (b - a < 0.05) { this.m.setEnabled(false); return null; }
+    const perp = v3(-d.y, d.x, 0), lv = this.lv;
+    setTube(this.m, (i, p, n) => { const s = a + ((b - a) * i) / (n - 1), u = (s - tail) / PL, w = 0.62 * Math.sin(Math.PI * clamp(u)) ** 2 * Math.sin((2 * Math.PI * (s - tail)) / lv); p.set(p0.x + d.x * s + perp.x * w, p0.y + d.y * s + perp.y * w, 0); });
+    this.m.setEnabled(true); return p0.add(d.scale((a + b) / 2));
+  }
+  hide() { this.m.setEnabled(false); }
+}
+function rayTag(e) {
+  if (e.pass) return H`${e.dE.toFixed(2)} eV — 맞는 계단이 없다 → 통과`;
+  const lam = H`$\lambda = ${Math.round(e.nm)}\,\text{nm}$`;
+  return `${e.abs ? "흡수" : "방출"} ${e.dE.toFixed(2)} eV · ${lam} ${bandOf(e.nm)}`;
+}
+function jumpTag(e) {
+  if (e.b >= 99) return `이온화: n=${e.a} → 자유 전자 (+${e.dE.toFixed(1)} eV)`;
+  if (e.a >= 99) return `재결합: 자유 전자 → n=${e.b} (−${e.dE.toFixed(2)} eV)`;
+  return e.abs ? `↑ n=${e.a} → n=${e.b} : +${e.dE.toFixed(2)} eV 흡수` : `↓ n=${e.a} → n=${e.b} : −${e.dE.toFixed(2)} eV 방출`;
 }
 function buildBohr() {
   sweep();
   NB.nuc = ball(0.6, V.Zero(), emat(COL.p), INFO.proton);
-  NB.rings = [1, 2, 3, 4, 5, 6].map((n) => { const m = ring(BR(n), V.Zero(), emat("#4a6699"), 0.04, INFO.orbit); m.metadata.info = INFO.orbit + H` 이 궤도는 $n=${n}$, $r = ${n * n}a_0$, $E = ${EN(n).toFixed(2)}\,\text{eV}$.`; return m; });
-  [1, 2, 3, 4, 5, 6].forEach((n) => tag(H`$n=${n}$`, () => (TL.t < 40 || NB.man ? v3((BR(n) + 0.55) * Math.cos(-0.5), (BR(n) + 0.55) * Math.sin(-0.5), 0) : null), "dim val"));
-  NB.e = ball(0.5, V.Zero(), emat(COL.e), INFO.electron);
-  NB.flash = ball(1.6, V.Zero(), emat("#ffffff", 0.6)); NB.flash.setEnabled(false);
-  NB.ph = EVB.map((e) => new Photon(e.nm, 6, 0.42));
-  EVB.forEach((e, k) => tag(H`$\lambda = ${Math.round(e.nm)}\,\text{nm}$ ${e.nm < 380 ? "자외선" : e.nm > 750 ? "적외선" : ""}`, () => NB.tagPos[k], e.nm < 380 ? "dim" : e.nm > 750 ? "dim" : "hot"));
+  NB.rings = [1, 2, 3, 4, 5, 6].map((n) => { const m = ring(BR(n), V.Zero(), emat("#4a6699"), 0.045, INFO.orbit); m.metadata.info = INFO.orbit + H` 이 궤도는 $n=${n}$, $r = ${n * n}a_0$, $E = ${EN(n).toFixed(2)}\,\text{eV}$.`; return m; });
+  [1, 2, 3, 4, 5, 6].forEach((n) => tag(H`$n=${n}$`, () => ((TL.t < 65 || NB.man) && (n > 2 || camera.radius < 34) ? v3((BR(n) + 0.55) * Math.cos(-0.5), (BR(n) + 0.55) * Math.sin(-0.5), 0) : null), "dim val"));
+  NB.e = ball(0.55, V.Zero(), emat("#bff3ff"), INFO.electron);
+  NB.trail = wtube(70, 0.07, emat(COL.e, 0.8));
+  NB.shock = ring(1, V.Zero(), emat("#ffffff", 0.8), 0.06); NB.shock.setEnabled(false);
+  NB.tb = bohrTable(EVB, 1, 74); prepRays(EVB, NB.tb);
+  NB.ph = EVB.map((e) => new Ray(e.nm));
   NB.tagPos = EVB.map(() => null);
-  NB.mph = null; NB.manTag = tag("", () => NB.manPos, "hot");
+  EVB.forEach((e, k) => tag(rayTag(e), () => NB.tagPos[k], e.pass ? "dim" : e.nm < 380 || e.nm > 750 ? "dim" : "hot"));
+  NB.jPos = null; NB.jEv = null; NB.jTag = tag("", () => NB.jPos, "big");
+  NB.manPos = null; NB.manTag = tag("", () => NB.manPos, "hot");
   // 헬륨(한계)
   nucleus(2, 2, 0.32, HEC, INFO.nucHe);
   NB.he = [ball(0.42, HEC, emat(COL.e), INFO.electron), ball(0.42, HEC, emat(COL.e), INFO.electron)];
   NB.heT = [wtube(90, 0.03, emat("#3c6aa0")), wtube(90, 0.03, emat("#3c6aa0"))];
-  tag(H`헬륨: 전자 2개가 서로 밀어낸다 → 보어 모형으로는 계산이 맞지 않는다`, win(40, 47, () => HEC.add(v3(0, -4.4, 0))), "dim");
+  tag(H`헬륨: 전자 2개가 서로 밀어낸다 → 보어 모형으로는 계산이 맞지 않는다`, win(65, 72, () => HEC.add(v3(0, -4.4, 0))), "dim");
+  // 에너지 사다리(화면 왼쪽에 붙은 판)
+  let lad = $("elad");
+  if (!lad) { lad = document.createElement("canvas"); lad.id = "elad"; lad.width = 600; lad.height = 1040; lad.setAttribute("aria-label", "에너지 준위 사다리"); $("stage").appendChild(lad); }
+  lad.style.display = "block"; NB.lad = lad;
   NB.man = null;
 }
 const hePos = (k, w) => { const a = k ? -w * 1.55 + Math.PI + 0.6 * Math.sin(1.1 * w) : w * 1.7, r = 1.8 + 0.5 * Math.sin(2.3 * w + k * 1.7); return HEC.add(v3(r * Math.cos(a), r * Math.sin(a), 0.4 * Math.sin(w + k))); };
-function photonAt(e, ph, t, pTgt) {   // 흡수: 밖에서 날아와 t=e.t 에 도착, 방출: t=e.t 에 떠나 밖으로
-  const r = Math.max(0.6, pTgt.length()), d = pTgt.scale(1 / r);
-  if (e.abs) { if (t < e.t - 1.6 || t >= e.t) return null; const head = pTgt.add(d.scale(9 * (e.t - t))); ph.place(head, d.scale(-1)); return head; }
-  if (t < e.t || t > e.t + 2.4) return null; const head = pTgt.add(d.scale(9 * (t - e.t))); ph.place(head, d); return head;
+const levelOf = (E) => (E < -0.3 ? Math.max(1, Math.round(Math.sqrt(-13.6 / E))) : 99);
+function endMan() { if (!NB.man) return; NB.man.ph.forEach((r) => r.m.dispose()); NB.man = null; NB.manPos = null; }
+function startMan(ni, nf) {
+  endMan();
+  const e = prepEv({ t: 2.6, a: ni, b: nf }), evs = [e], tb = bohrTable(evs, ni, 40, 0.6); prepRays(evs, tb);
+  NB.manTag.el.innerHTML = rayTag(e); math(NB.manTag.el);
+  NB.man = { evs, tb, ph: [new Ray(e.nm)], w: 0 };
+  const R = Math.max(22, BR(Math.max(ni, nf)) * 2.6 + 8); camTo(v3(-0.12 * R, 0, 0), R, -Math.PI / 2, 1.32);
 }
 function updBohr(t, dt) {
   WT += dt;
-  if (TL.playing && NB.man) { NB.man = null; if (NB.mph) { NB.mph.m.dispose(); NB.mph = null; } NB.manPos = null; }
-  let n, ang, epos;
-  if (NB.man) {
-    const m = NB.man; m.w += dt; m.ang += omega(m.w < 0.9 ? m.ni : m.nf) * dt;
-    n = m.w < 0.9 ? m.ni : m.nf; ang = m.ang; epos = v3(BR(n) * Math.cos(ang), BR(n) * Math.sin(ang), 0);
-    NB.ph.forEach((p) => p.hide()); NB.tagPos.fill(null);
-    if (m.w >= 0.9 && m.w < 3.3) { const p0 = m.p0 || (m.p0 = v3(BR(m.ni) * Math.cos(ang), BR(m.ni) * Math.sin(ang), 0)), d = p0.normalizeToNew(); const head = p0.add(d.scale(9 * (m.w - 0.9))); NB.mph.place(head, d); NB.manPos = head; } else { NB.mph.hide(); NB.manPos = null; }
-    NB.flash.setEnabled(Math.abs(m.w - 0.9) < 0.15); NB.flash.position.copyFrom(epos);
-    graphBohr(t, stageIdx(t));
-  } else {
-    const st = bohrState(t); n = st.n; ang = st.ang;
-    if (n < 99) epos = v3(BR(n) * Math.cos(ang), BR(n) * Math.sin(ang), 0);
-    else {
-      const e = st.ev; const out = v3(Math.cos(ang), Math.sin(ang), 0);
-      if (t < e.t + 3) epos = out.scale(0.5 + 12 * (t - e.t)); else if (t > 37) epos = v3(-Math.cos(ang), -Math.sin(ang), 0).scale(BR(2) + 28 * (38 - t)); else epos = null;
+  if (TL.playing && NB.man) endMan();
+  const man = NB.man, evs = man ? man.evs : EVB, tb = man ? man.tb : NB.tb;
+  if (man) man.w += dt;
+  const tt = man ? man.w : t, st = man ? -1 : stageIdx(t), hide = st === 5;
+  const P = bAt(tb, tt), epos = v3(P.x, P.y, 0), nNow = levelOf(P.E);
+  NB.e.setEnabled(!!P.on && !hide); NB.e.position.copyFrom(epos);
+  NB.trail.setEnabled(!!P.on && !hide);
+  if (P.on && !hide) setTube(NB.trail, (i, p, n) => { const q = bAt(tb, Math.max(0, tt - (n - 1 - i) * 0.008)); p.set(q.x, q.y, 0); });
+  // 빛알
+  if (man) { NB.ph.forEach((r) => r.hide()); NB.tagPos.fill(null); }
+  let active = null, fl = null;
+  evs.forEach((e, k) => {
+    const ray = (man ? man.ph : NB.ph)[k]; let mid = null;
+    if (!hide) {
+      if (e.abs) { const sh = PV * (e.t - tt); if (sh < PFAR && sh + PL > (e.pass ? -PFAR : 0)) mid = ray.draw(e.pT, e.dIn, e.pass ? sh : Math.max(0, sh), sh + PL, sh); }
+      else { const sh = PV * (tt - e.t - e.d); if (sh > 0 && sh - PL < PFAR) mid = ray.draw(e.pE, e.dOut, Math.max(0, sh - PL), sh, sh - PL); }
     }
-    // 빛알
-    EVB.forEach((e, k) => {
-      const before = bohrState(e.t - 1e-4), from = before.n < 99 ? v3(BR(before.n) * Math.cos(before.ang), BR(before.n) * Math.sin(before.ang), 0) : v3(-Math.cos(before.ang), -Math.sin(before.ang), 0).scale(BR(2));
-      const tgt = e.a >= 99 ? v3(-Math.cos(before.ang), -Math.sin(before.ang), 0).scale(BR(2)) : from;
-      const head = Math.abs(t - e.t) < 2.5 ? photonAt(e, NB.ph[k], t, tgt) : null;
-      if (!head) NB.ph[k].hide(); NB.tagPos[k] = head ? head.add(v3(0, 0.9, 0)) : null;
-    });
-    let fl = false; for (const e of EVB) if (Math.abs(t - e.t) < 0.12) fl = true;
-    NB.flash.setEnabled(fl && !!epos); if (epos) NB.flash.position.copyFrom(epos);
-  }
-  NB.e.setEnabled(!!epos && !(t >= 40 && !NB.man)); if (epos) NB.e.position.copyFrom(epos);
-  const hide = t >= 40 && !NB.man;
-  NB.rings.forEach((m, k) => { m.material.emissiveColor = C3.FromHexString(k + 1 === n && !hide ? "#a8d0ff" : "#3d5a8c"); m.setEnabled(!hide); });
+    if (!mid) ray.hide();
+    const tp = mid ? mid.add(v3(0, 1.1, 0)) : null;
+    if (man) NB.manPos = tp; else NB.tagPos[k] = tp;
+    if (!e.pass && tt >= e.t - 0.2 && tt < e.t + e.d + 1.6) active = e;
+    if (!e.pass) { const te = e.abs ? e.t : e.t + e.d, u = (tt - te) / 0.45; if (u >= 0 && u < 1) fl = { e, u, p: e.abs ? e.pT : e.pE }; }
+  });
+  // 흡수·방출 순간의 빛 고리
+  NB.shock.setEnabled(!!fl && !hide);
+  if (fl) { NB.shock.position.copyFrom(fl.p); NB.shock.scaling.setAll(0.4 + 3.2 * fl.u); const c = wl2rgb(fl.e.nm); NB.shock.material.emissiveColor.set(c[0], c[1], c[2]); NB.shock.material.alpha = 0.9 * (1 - fl.u); }
+  NB.e.scaling.setAll(fl ? 1 + 0.8 * (1 - fl.u) : 1);
+  // 건너뛰는 전자의 이름표
+  if (active !== NB.jEv) { NB.jEv = active; NB.jTag.el.textContent = active ? jumpTag(active) : ""; NB.jTag.el.style.background = active ? (active.abs ? "rgba(40,120,90,.85)" : "rgba(120,60,30,.85)") : ""; }
+  NB.jPos = active && !hide && P.on ? epos.add(v3(0, -2.0, 0)) : null;
+  // 궤도: 지금 궤도는 밝게, 건너가는 중이면 목표 궤도도 깜박인다
+  const tgt = active && tt >= active.t && tt < active.t + active.d ? active.b : 0;
+  NB.rings.forEach((m, k) => { const n = k + 1, on = n === nNow, tg = n === tgt; m.material.emissiveColor = C3.FromHexString(on ? "#a8d0ff" : tg ? (Math.sin(WT * 30) > 0 ? "#ffffff" : "#6d8cc0") : "#3d5a8c"); m.setEnabled(!hide); });
   NB.nuc.setEnabled(!hide);
+  NB.lad.style.display = hide ? "none" : "block";
+  if (!hide) drawLadder(tt, evs, P, man ? 0 : ST_B[st].t0);
   // 헬륨
   NB.he.forEach((m, k) => m.position.copyFrom(hePos(k, WT)));
   NB.heT.forEach((m, k) => setTube(m, (i, p, nn) => p.copyFrom(hePos(k, WT - (nn - 1 - i) * 0.025))));
+  if (man) graphBohr(t, 0);
+}
+function squig(g, x0, y0, x1, y1, col, amp = 9, lv = 22) {   // (x0,y0)→(x1,y1) 물결선
+  const L = Math.hypot(x1 - x0, y1 - y0); if (L < 2) return; const ux = (x1 - x0) / L, uy = (y1 - y0) / L;
+  g.strokeStyle = col; g.lineWidth = 5; g.beginPath();
+  for (let s = 0; s <= L; s += 2) { const env = Math.sin((Math.PI * s) / L), w = amp * env * Math.sin((2 * Math.PI * s) / lv); const x = x0 + ux * s - uy * w, y = y0 + uy * s + ux * w; s ? g.lineTo(x, y) : g.moveTo(x, y); }
+  g.stroke();
+}
+function drawLadder(tt, evs, P, t0) {
+  const cv = NB.lad, g = cv.getContext("2d"), W = cv.width, Hh = cv.height, F = "'Noto Sans KR', sans-serif";
+  g.clearRect(0, 0, W, Hh);
+  g.fillStyle = "rgba(8,16,30,.84)"; g.strokeStyle = "rgba(127,231,255,.28)"; g.lineWidth = 2; g.beginPath(); g.roundRect(2, 2, W - 4, Hh - 4, 26); g.fill(); g.stroke();
+  g.font = `700 34px ${F}`; g.fillStyle = "#7fe7ff"; g.fillText("에너지 사다리", 28, 56);
+  g.font = `24px ${F}`; g.fillStyle = "#66e09a"; g.fillText("↑ 흡수", 28, 94); g.fillStyle = "#ffae6a"; g.fillText("↓ 방출", 130, 94); g.fillStyle = "#9fb0c8"; g.fillText("단위: eV", 470, 94);
+  const Y0 = 215, Y1 = 900, k = (Y1 - Y0) / 13.6, Y = (E) => (E >= 0 ? Y0 - 22 * Math.min(E, 3.4) : Y0 - E * k), XL = 100, XR = 510;
+  const gr = g.createLinearGradient(0, Y(3.4), 0, Y0); gr.addColorStop(0, "rgba(127,231,255,0)"); gr.addColorStop(1, "rgba(127,231,255,.2)"); g.fillStyle = gr; g.fillRect(XL, Y(3.4), XR - XL, Y0 - Y(3.4));
+  g.font = `22px ${F}`; g.fillStyle = "#9fb0c8"; g.fillText("이온화 — 자유 전자", XL + 110, Y(3.4) + 24);
+  g.strokeStyle = "rgba(255,255,255,.55)"; g.lineWidth = 2; g.setLineDash([10, 8]); g.beginPath(); g.moveTo(XL, Y0); g.lineTo(XR, Y0); g.stroke(); g.setLineDash([]);
+  g.fillStyle = "#cfd9e8"; g.textAlign = "left"; g.fillText("0", XR + 12, Y0 + 8); g.textAlign = "right"; g.fillText("n=∞", XL - 10, Y0 + 8);
+  const nNow = levelOf(P.E);
+  for (let n = 1; n <= 6; n++) {
+    const y = Y(EN(n)), on = n === nNow && P.E < -0.3; g.strokeStyle = on ? "#a8d0ff" : "#5d7fb3"; g.lineWidth = on ? 6 : 3; g.beginPath(); g.moveTo(XL, y); g.lineTo(XR, y); g.stroke();
+    g.fillStyle = on ? "#ffffff" : "#a9b9cc"; g.font = `${on ? 700 : 400} 24px ${F}`;
+    if (n <= 4) { g.textAlign = "right"; g.fillText(`n=${n}`, XL - 10, y + 8); g.textAlign = "left"; g.fillText(EN(n).toFixed(n === 1 ? 1 : 2), XR + 12, y + 8); }
+  }
+  g.textAlign = "left";
+  // 화살표: 이 단계에서 일어난 전이
+  const list = evs.filter((e) => e.t >= t0 && tt >= e.t - (e.pass ? 1.2 : 0)), sp = Math.min(54, 300 / Math.max(1, list.length)), last = list[list.length - 1];
+  list.forEach((e, j) => {
+    const x = XL + 80 + j * sp, col = wlHex(e.nm), act = e === last && tt < e.t + e.d + 2.4;
+    if (e.pass) {   // 맞는 계단이 없는 빛: 점선 화살표와 ✘
+      if (tt > e.t + 2.5) return; const ya = Y(EN(1)), yb = Y(EN(1) + e.dE);
+      squig(g, 0, ya, Math.min(x, ((tt - (e.t - 1.2)) / 1.2) * x), ya, col);
+      if (tt >= e.t) { g.strokeStyle = col; g.lineWidth = 4; g.setLineDash([9, 7]); g.beginPath(); g.moveTo(x, ya); g.lineTo(x, yb); g.stroke(); g.setLineDash([]);
+        g.fillStyle = "#ff6a6a"; g.font = `700 40px ${F}`; g.fillText("✘", x - 13, yb - 6); g.font = `22px ${F}`; g.fillStyle = "#ffb0a0"; g.fillText(`${e.dE.toFixed(2)} eV: 닿는 계단이 없다`, x + 24, yb + 2); }
+      return;
+    }
+    const ya = e.a >= 99 ? Y(0) : Y(EN(e.a)), yb = e.b >= 99 ? Y(e.ke) : Y(EN(e.b)), s = clamp((tt - e.t) / e.d), y = lerp(ya, yb, ease(s));
+    if (e.abs && act && tt < e.t) squig(g, Math.max(0, x - 150), ya, x - 150 + ((tt - (e.t - 1.2)) / 1.2) * 150, ya, col);   // 들어오는 빛
+    if (!e.abs && act && tt > e.t + e.d) { const u = clamp((tt - e.t - e.d) / 1.4); squig(g, x + 8 + u * 140, yb, x + 8 + u * 140 + 110, yb, col); }   // 나가는 빛
+    if (tt < e.t) return;
+    g.globalAlpha = act ? 1 : 0.55; g.strokeStyle = col; g.fillStyle = col; g.lineWidth = act ? 8 : 5;
+    const dir = Math.sign(yb - ya) || 1; g.beginPath(); g.moveTo(x, ya); g.lineTo(x, y - dir * 10); g.stroke();
+    if (Math.abs(y - ya) > 14) { g.beginPath(); g.moveTo(x - 11, y - dir * 16); g.lineTo(x + 11, y - dir * 16); g.lineTo(x, y); g.fill(); }
+    g.globalAlpha = 1;
+    if (act) { g.font = `700 26px ${F}`; g.fillStyle = col; const ty = (ya + yb) / 2 + 9, txt = `${e.abs ? "+" : "−"}${e.dE.toFixed(2)} eV`, tw = g.measureText(txt).width; g.fillStyle = "rgba(8,16,30,.85)"; g.fillRect(x + 14, ty - 26, tw + 12, 36); g.fillStyle = col; g.fillText(txt, x + 20, ty); }
+  });
+  // 전자 표시
+  const ey = Y(P.E), ex = XL + 34; if (P.on || P.E < 0) { const gl = g.createRadialGradient(ex, ey, 0, ex, ey, 30); gl.addColorStop(0, "rgba(191,243,255,1)"); gl.addColorStop(0.4, "rgba(95,208,255,.8)"); gl.addColorStop(1, "rgba(95,208,255,0)"); g.fillStyle = gl; g.beginPath(); g.arc(ex, ey, 30, 0, 2 * Math.PI); g.fill(); }
+  // 아래 읽기
+  g.font = `700 30px ${F}`; g.fillStyle = "#ffffff";
+  const ae = last && !last.pass && tt >= last.t && tt < last.t + last.d ? last : null;
+  g.fillText(ae ? (ae.b >= 99 ? `n=${ae.a} → 자유 전자` : ae.a >= 99 ? `자유 전자 → n=${ae.b}` : `n=${ae.a} → n=${ae.b}`) : P.E > -0.3 ? "자유 전자" : `전자: n = ${nNow}`, 28, 960);
+  g.font = `26px ${F}`; g.fillStyle = "#a9b9cc"; g.fillText(`E = ${P.E > 0.05 ? "+" : ""}${P.E.toFixed(2)} eV`, 28, 1004);
 }
 function graphBohr(t, i) {
   const cv = $("graph"); if (!cv) return; const g = cv.getContext("2d"), W = cv.width, Hh = cv.height; g.clearRect(0, 0, W, Hh);
   const F = "'Noto Sans KR', sans-serif"; g.font = `19px ${F}`;
   if (i === 5 && !NB.man) {   // 수소 vs 헬륨, 미세 구조
     const X = (nm) => 14 + ((nm - 380) / (720 - 380)) * (W - 28);
-    const strip = (y, lines, label) => { g.fillStyle = "#dfe8f5"; g.fillText(label, 14, y - 10); g.fillStyle = "#000"; g.fillRect(14, y, W - 28, 60); for (const [nm, c] of lines) { g.fillStyle = c; g.fillRect(X(nm) - 2.5, y, 5, 60); } };
-    strip(46, [656.3, 486.1, 434.0, 410.2].map((nm) => [nm, wlHex(nm)]), "수소: 보어 모형의 계산 = 측정");
-    for (const nm of [656.3, 486.1, 434.0, 410.2]) { g.fillStyle = "#7fe7ff"; g.fillText("▲", X(nm) - 8, 128); }
-    strip(190, HE_LINES, "헬륨: 측정한 선 — 보어 모형으로는 못 맞춘다");
-    g.fillStyle = "#ff8a7a"; g.font = `700 24px ${F}`; g.fillText("?   ?   ?", W / 2 - 40, 284);
-    g.font = `19px ${F}`; g.fillStyle = "#dfe8f5"; g.fillText("수소 Hα 선(656 nm)을 아주 정밀하게 보면", 14, 350);
-    const cx = W / 2, Y0 = 364; g.fillStyle = "#000"; g.fillRect(14, Y0, W - 28, 60);
-    [[-0.9, 1], [-0.5, 0.55], [0.35, 0.8], [0.75, 0.4]].forEach(([dx, a]) => { g.fillStyle = `rgba(255,60,50,${a})`; g.fillRect(cx + dx * 110 - 2.5, Y0, 5, 60); });
-    g.fillStyle = "#9fb0c8"; g.fillText("가까이 붙은 여러 선(미세 구조)", 14, 452); g.fillText("— 보어 모형으로는 선 하나", 14, 478);
+    const strip = (y, lines, label) => { g.fillStyle = "#dfe8f5"; g.fillText(label, 14, y - 10); g.fillStyle = "#000"; g.fillRect(14, y, W - 28, 50); for (const [nm, c] of lines) { g.fillStyle = c; g.fillRect(X(nm) - 2.5, y, 5, 50); } };
+    strip(40, [656.3, 486.1, 434.0, 410.2].map((nm) => [nm, wlHex(nm)]), "수소: 보어 모형의 계산 = 측정");
+    for (const nm of [656.3, 486.1, 434.0, 410.2]) { g.fillStyle = "#7fe7ff"; g.fillText("▲", X(nm) - 8, 112); }
+    strip(166, HE_LINES, "헬륨: 측정한 선 — 보어 모형으로는 못 맞춘다");
+    g.fillStyle = "#ff8a7a"; g.font = `700 24px ${F}`; g.fillText("?   ?   ?", W / 2 - 40, 248);
+    g.font = `19px ${F}`; g.fillStyle = "#dfe8f5"; g.fillText("수소 Hα 선(656 nm)을 아주 정밀하게 보면", 14, 300);
+    const cx = W / 2, Y0 = 314; g.fillStyle = "#000"; g.fillRect(14, Y0, W - 28, 50);
+    [[-0.9, 1], [-0.5, 0.55], [0.35, 0.8], [0.75, 0.4]].forEach(([dx, a]) => { g.fillStyle = `rgba(255,60,50,${a})`; g.fillRect(cx + dx * 110 - 2.5, Y0, 5, 50); });
+    g.fillStyle = "#9fb0c8"; g.fillText("가까이 붙은 여러 선(미세 구조) — 보어 모형으로는 선 하나", 14, 396);
     return;
   }
-  const L = 120, R = 320, T = 24, Bm = 330, Emin = -14.6, Y = (E) => T + ((0.8 - E) / (0.8 - Emin)) * (Bm - T);
-  for (const n of [1, 2, 3, 4, 5, 6, 99]) {
-    const y = Y(EN(n)); g.strokeStyle = n === 99 ? "rgba(255,255,255,.5)" : "#5d7fb3"; g.lineWidth = 2; g.setLineDash(n === 99 ? [6, 5] : []); g.beginPath(); g.moveTo(L, y); g.lineTo(R, y); g.stroke(); g.setLineDash([]);
-    g.fillStyle = "#a9b9cc"; g.textAlign = "right";
-    if (n === 99) g.fillText("∞  0 eV", L - 6, y - 2); else if (n <= 2) g.fillText(`n=${n} ${EN(n).toFixed(1)}`, L - 6, y + 6); else if (n === 3) g.fillText("n=3 −1.5", L - 6, y + 14);
-    g.textAlign = "left";
-  }
-  const done = NB.man ? [] : EVB.filter((e) => e.t <= t + 1e-6 && !e.abs && e.a < 99);
-  if (NB.man && NB.man.w >= 0.9) done.push({ a: NB.man.ni, b: NB.man.nf, nm: lamNm(NB.man.ni, NB.man.nf), man: true });
-  const col = { 1: 0, 2: 0, 3: 0, 4: 0 }, x0 = { 1: L + 12, 2: L + 74, 3: L + 150, 4: L + 186 };
-  for (const e of done) {
-    const k = Math.min(e.b, 4), x = x0[k] + col[k]++ * 13, y1 = Y(EN(e.a)), y2 = Y(EN(e.b));
-    g.strokeStyle = wlHex(e.nm); g.fillStyle = wlHex(e.nm); g.lineWidth = e.man ? 5 : 3; g.beginPath(); g.moveTo(x, y1); g.lineTo(x, y2 - 8); g.stroke();
-    g.beginPath(); g.moveTo(x - 6, y2 - 11); g.lineTo(x + 6, y2 - 11); g.lineTo(x, y2); g.fill();
-  }
-  g.fillStyle = "#a9b9cc"; g.font = `16px ${F}`; g.fillText("라이먼", x0[1] - 10, Bm + 22); g.fillText("발머", x0[2], Bm + 22); g.fillText("파셴", x0[3], Bm + 22);
-  const st = NB.man ? { n: NB.man.w < 0.9 ? NB.man.ni : NB.man.nf } : bohrState(t);
-  g.font = `18px ${F}`; g.fillStyle = "#fff"; g.fillText("지금 전자", R + 18, 46);
-  g.font = `700 26px ${F}`; g.fillStyle = "#7fe7ff"; g.fillText(st.n >= 99 ? "n = ∞" : `n = ${st.n}`, R + 18, 82);
-  g.font = `17px ${F}`; g.fillStyle = "#a9b9cc";
-  if (st.n < 99) { g.fillText(`E = ${EN(st.n).toFixed(2)} eV`, R + 18, 112); g.fillText(`r = ${st.n * st.n} a₀`, R + 18, 138); g.fillText(`  = ${(0.0529 * st.n * st.n).toFixed(3)} nm`, R + 18, 162); } else g.fillText("이온화", R + 18, 112);
-  const strips = [["자외선 · 라이먼", 90, 380], ["가시광선 · 발머", 380, 720], ["적외선 · 파셴", 800, 1900]], SY = 392;
-  const all = NB.man ? done : EVB.filter((e) => e.t <= t + 1e-6 && !e.abs);
-  strips.forEach(([name, a, b], k) => {
-    const y = SY + k * 72, x1 = 14, x2 = W - 14, X = (nm) => x1 + ((nm - a) / (b - a)) * (x2 - x1);
-    g.fillStyle = "#dfe8f5"; g.font = `16px ${F}`; g.fillText(`${name}  ${a}–${b} nm`, x1, y - 7);
-    if (k === 1) { for (let x = x1; x < x2; x++) { const nm = a + ((x - x1) / (x2 - x1)) * (b - a), c = wl2rgb(nm); g.fillStyle = `rgba(${c.map((v) => Math.round(v * 255)).join(",")},0.18)`; g.fillRect(x, y, 1, 34); } }
-    else { g.fillStyle = "#0b1120"; g.fillRect(x1, y, x2 - x1, 34); }
-    g.strokeStyle = "rgba(255,255,255,.15)"; g.strokeRect(x1, y, x2 - x1, 34);
-    for (const e of all) { if (e.nm < a || e.nm > b) continue; const x = X(e.nm); g.fillStyle = wlHex(e.nm); g.fillRect(x - 2, y, 4, 34); g.fillStyle = "#a9b9cc"; g.font = "14px sans-serif"; g.textAlign = "center"; g.fillText(Math.round(e.nm), x, y + 50); g.textAlign = "left"; }
+  const evs = NB.man ? NB.man.evs : EVB, tt = NB.man ? NB.man.w : t;
+  const em = evs.filter((e) => !e.pass && !e.abs && tt >= e.t + e.d), ab = evs.filter((e) => !e.pass && e.abs && e.b < 99 && tt >= e.t);
+  const bands = [["자외선", 90, 400], ["가시광선", 380, 720], ["적외선", 800, 2000]], x1 = 64, x2 = W - 12;
+  let y = 6;
+  bands.forEach(([name, a, b], k) => {
+    const X = (nm) => x1 + ((nm - a) / (b - a)) * (x2 - x1);
+    g.fillStyle = "#dfe8f5"; g.font = `700 17px ${F}`; g.fillText(`${name}  ${a}–${b} nm`, 14, y + 16); y += 24;
+    g.font = `15px ${F}`; g.fillStyle = "#ffae6a"; g.fillText("방출", 14, y + 21); g.fillStyle = "#000"; g.fillRect(x1, y, x2 - x1, 30);
+    for (const e of em) if (e.nm >= a && e.nm <= b) { const x = X(e.nm), hot = tt - e.t - e.d < 1.5; g.fillStyle = wlHex(e.nm); g.fillRect(x - (hot ? 3.5 : 2), y, hot ? 7 : 4, 30); }
+    y += 33;
+    g.fillStyle = "#66e09a"; g.fillText("흡수", 14, y + 21);
+    if (k === 1) for (let x = x1; x < x2; x++) { g.fillStyle = wlHex(a + ((x - x1) / (x2 - x1)) * (b - a)); g.fillRect(x, y, 1, 30); }
+    else { const gg = g.createLinearGradient(x1, 0, x2, 0); gg.addColorStop(0, k ? "#5a2a26" : "#4a3a78"); gg.addColorStop(1, k ? "#3a1a18" : "#6a5aa8"); g.fillStyle = gg; g.fillRect(x1, y, x2 - x1, 30); }
+    for (const e of ab) if (e.nm >= a && e.nm <= b) { g.fillStyle = "#000"; g.fillRect(X(e.nm) - 2.5, y, 5, 30); }
+    y += 30;
+    const marks = [...em, ...ab].filter((e) => e.nm >= a && e.nm <= b).map((e) => Math.round(e.nm)).filter((v, j, arr) => arr.indexOf(v) === j).sort((p, q) => p - q);
+    let lx = -99, row = 0; g.font = "14px sans-serif"; g.fillStyle = "#a9b9cc"; g.textAlign = "center";
+    for (const v of marks) { const x = X(v); row = x - lx < 30 ? 1 - row : 0; lx = x; g.fillText(String(v), x, y + 16 + row * 15); }
+    g.textAlign = "left"; y += 40;
   });
+  g.fillStyle = "#a9b9cc"; g.font = `15px ${F}`; g.fillText("방출: 어두운 바탕에 밝은 선 / 흡수: 연속 빛에서 빠진 검은 선", 14, y + 8);
+  g.fillText("같은 계단(같은 ΔE) → 같은 파장", 14, y + 30);
 }
 function bindBohr() {
-  const out = $("manOut"); let ni = 3, nf = 2;
+  const out = $("manOut"); let ni = 1, nf = 3;
   const sync = () => {
     $("panel").querySelectorAll("[data-ni]").forEach((b) => b.classList.toggle("on", +b.dataset.ni === ni));
-    $("panel").querySelectorAll("[data-nf]").forEach((b) => { b.classList.toggle("on", +b.dataset.nf === nf); b.disabled = +b.dataset.nf >= ni; });
-    const nm = lamNm(ni, nf);
-    out.innerHTML = H`$\lambda = \dfrac{hc}{E_{${ni}} - E_{${nf}}} = \dfrac{1240\,\text{eV}\cdot\text{nm}}{${(EN(ni) - EN(nf)).toFixed(2)}\,\text{eV}} \approx ${nm.toFixed(1)}\,\text{nm}$<br>` + `<b style="color:${wlHex(nm)}">${SERIES(nf)}</b>`;
+    $("panel").querySelectorAll("[data-nf]").forEach((b) => { b.classList.toggle("on", +b.dataset.nf === nf); b.disabled = +b.dataset.nf === ni; });
+    const dE = EN(nf) - EN(ni), abs = dE > 0, nm = 1239.84 / Math.abs(dE);
+    $("manGo").textContent = abs ? "빛 흡수 ▶" : "빛 방출 ▶";
+    out.innerHTML = H`$\Delta E = E_{${nf}} - E_{${ni}} = ${abs ? "+" : "-"}${Math.abs(dE).toFixed(2)}\,\text{eV}$ → 이만큼의 빛을 <b>${abs ? "흡수" : "방출"}</b><br>$\lambda = \dfrac{hc}{|\Delta E|} = \dfrac{1240\,\text{eV}\cdot\text{nm}}{${Math.abs(dE).toFixed(2)}\,\text{eV}} \approx ${nm.toFixed(1)}\,\text{nm}$<br>` + `<b style="color:${wlHex(nm)}">${SERIES(Math.min(ni, nf))}</b>`;
   };
-  $("panel").querySelectorAll("[data-ni]").forEach((b) => (b.onclick = () => { ni = +b.dataset.ni; if (nf >= ni) nf = ni - 1; sync(); }));
+  $("panel").querySelectorAll("[data-ni]").forEach((b) => (b.onclick = () => { ni = +b.dataset.ni; if (nf === ni) nf = ni === 1 ? 2 : ni - 1; sync(); }));
   $("panel").querySelectorAll("[data-nf]").forEach((b) => (b.onclick = () => { nf = +b.dataset.nf; sync(); }));
-  $("manGo").onclick = () => {
-    setPlay(false); if (TL.t >= 40) { TL.t = 26; lastT = -1; }
-    if (NB.mph) NB.mph.m.dispose(); NB.mph = new Photon(lamNm(ni, nf), 6, 0.42);
-    NB.manTag.el.innerHTML = H`$\lambda \approx ${Math.round(lamNm(ni, nf))}\,\text{nm}$`; math(NB.manTag.el);
-    NB.man = { ni, nf, w: 0, ang: 0.6 }; camTo(V.Zero(), Math.max(22, BR(ni) * 2.6 + 8), -Math.PI / 2, 1.3);
-  };
+  $("manGo").onclick = () => { setPlay(false); if (stageIdx(TL.t) === 5 || stageIdx(TL.t) === 0) { TL.t = ST_B[2].t0 + 0.1; lastT = -1; } startMan(ni, nf); };
   sync();
 }
 
@@ -542,12 +707,12 @@ function buildWave() {
   sweep();
   NW.nuc = ball(0.5, V.Zero(), emat(COL.p), INFO.proton);
   NW.base = ring(WR, V.Zero(), emat("#2b4570"), 0.03);
-  NW.main = wtube(241, 0.09, emat("#7fe7ff"));
+  NW.main = wtube(241, 0.09, emat("#7fe7ff")); NW.mainR = wribbon(241, emat("#7fe7ff", 0.2));
   NW.pk = [wtube(220, 0.08, emat("#ffd24a")), wtube(220, 0.08, emat("#7fe7ff"))];
   tag("느린 전자: 파장이 길다", wwin(0, 6, () => v3(-12, 6.2, 0)), "dim"); tag("빠른 전자: 파장이 짧다", wwin(0, 6, () => v3(-12, -3.6, 0)), "dim");
   tag(H`$2\pi r = 4\lambda$ ✔`, wwin(6, 13, () => v3(0, -WR - 2.0, 0)), "hot");
   NW.kTag = tag("", wwin(13, 20, () => v3(0, -WR - 2.0, 0)), "hot");
-  NW.rn = [1, 2, 3, 4].map((n) => ({ n, r: 0.9 * n * n, m: wtube(Math.max(121, 60 * n + 1), 0.07, emat(["#ffd24a", "#7fe7ff", "#9dff8a", "#ff9ad2"][n - 1])), b: ring(0.9 * n * n, V.Zero(), emat("#26406a"), 0.02) }));
+  NW.rn = [1, 2, 3, 4].map((n) => ({ n, r: 0.9 * n * n, m: wtube(Math.max(121, 60 * n + 1), 0.07, emat(["#ffd24a", "#7fe7ff", "#9dff8a", "#ff9ad2"][n - 1])), rb: wribbon(Math.max(121, 60 * n + 1), emat(["#ffd24a", "#7fe7ff", "#9dff8a", "#ff9ad2"][n - 1], 0.18)), b: ring(0.9 * n * n, V.Zero(), emat("#26406a"), 0.02) }));
   NW.rn.forEach((o) => tag(H`$n=${o.n}$`, wwin(20, 27, () => v3(o.r * 0.72 + 0.3, o.r * 0.72 + 0.3, 0)), "val"));
   // 이중 슬릿
   const gun = B.MeshBuilder.CreateBox("gun", { width: 2.4, height: 1.6, depth: 1.6 }, scene); gun.position.copyFrom(DS.add(v3(-15, 0, 0))); gun.material = M("#5b6577", { e: 0.2 }); gun.metadata = { info: INFO.gun };
@@ -580,19 +745,22 @@ void main() {
   gl_FragColor = vec4(vec3(0.35, 0.85, 1.0), b * 0.5);
 }`;
 function wavePacket(m, y, head, lam, L) { setTube(m, (i, p, n) => { const u = i / (n - 1), x = head - L + u * L, env = Math.exp(-(((u - 0.5) / 0.22) ** 2)); p.set(x, y + 1.1 * env * Math.sin((2 * Math.PI * (x - head)) / lam), 0); }); }
-function ringWave(m, c, R, n, A, ph, K = 1, laps = 1) { setTube(m, (i, p, nn) => { const f = ((i / (nn - 1)) * 2 * Math.PI) * laps, rr2 = R + A * ringSum(n, f, K) * Math.cos(ph); p.set(c.x + rr2 * Math.cos(f), c.y + rr2 * Math.sin(f), 0); }); }
+function ringWave(m, c, R, n, A, ph, K = 1, laps = 1, rb) {
+  setTube(m, (i, p, nn) => { const f = ((i / (nn - 1)) * 2 * Math.PI) * laps, rr2 = R + A * ringSum(n, f, K) * Math.cos(ph); p.set(c.x + rr2 * Math.cos(f), c.y + rr2 * Math.sin(f), 0); });
+  if (rb) setRibbon(rb, (i, p, q, nn) => { const f = ((i / (nn - 1)) * 2 * Math.PI) * laps, rr2 = R + A * ringSum(n, f, K) * Math.cos(ph); p.set(c.x + R * Math.cos(f), c.y + R * Math.sin(f), 0); q.set(c.x + rr2 * Math.cos(f), c.y + rr2 * Math.sin(f), 0); });
+}
 function updWave(t, dt) {
   WT += dt;
   if (TL.playing && NW.man != null) NW.man = null;
   const st = stageIdx(t), man = NW.man != null;
   const showMain = man || st === 1 || st === 2;
-  NW.main.setEnabled(showMain); NW.base.setEnabled(showMain || st === 0); NW.nuc.setEnabled(st !== 4 || man);
-  if (man) ringWave(NW.main, V.Zero(), WR, NW.man, 0.8, WT * 3, 10);
-  else if (st === 1) ringWave(NW.main, V.Zero(), WR, 4, 0.8, WT * 3);
-  else if (st === 2) { const K = 1 + Math.floor(smooth(13.6, 19, t) * 11); ringWave(NW.main, V.Zero(), WR, 4.3, 0.8, WT * 3, K); if (K !== NW.lastK) { NW.lastK = K; NW.kTag.el.textContent = `${K}바퀴 겹침 → 진폭 ${(Math.abs(ringSum(4.3, Math.PI / 8.6, K)) * 100).toFixed(0)}%`; } }
+  NW.main.setEnabled(showMain); NW.mainR.setEnabled(showMain); NW.base.setEnabled(showMain || st === 0); NW.nuc.setEnabled(st !== 4 || man);
+  if (man) ringWave(NW.main, V.Zero(), WR, NW.man, 0.8, WT * 3, 10, 1, NW.mainR);
+  else if (st === 1) ringWave(NW.main, V.Zero(), WR, 4, 0.8, WT * 3, 1, 1, NW.mainR);
+  else if (st === 2) { const K = 1 + Math.floor(smooth(13.6, 19, t) * 11); ringWave(NW.main, V.Zero(), WR, 4.3, 0.8, WT * 3, K, 1, NW.mainR); if (K !== NW.lastK) { NW.lastK = K; NW.kTag.el.textContent = `${K}바퀴 겹침 → 진폭 ${(Math.abs(ringSum(4.3, Math.PI / 8.6, K)) * 100).toFixed(0)}%`; } }
   const p0 = !man && st === 0; NW.pk.forEach((m) => m.setEnabled(p0)); NW.base.setEnabled(showMain);
   if (p0) { wavePacket(NW.pk[0], 3.6, -20 + ((t * 4) % 40), 2.4, 9); wavePacket(NW.pk[1], -1.2, -20 + ((t * 10.7) % 40), 0.9, 6); }
-  const s3 = !man && st === 3; NW.rn.forEach((o) => { o.m.setEnabled(s3); o.b.setEnabled(s3); if (s3) ringWave(o.m, V.Zero(), o.r, o.n, 0.22 + 0.12 * o.n, WT * (4 / o.n)); });
+  const s3 = !man && st === 3; NW.rn.forEach((o) => { o.m.setEnabled(s3); o.rb.setEnabled(s3); o.b.setEnabled(s3); if (s3) ringWave(o.m, V.Zero(), o.r, o.n, 0.22 + 0.12 * o.n, WT * (4 / o.n), 1, 1, o.rb); });
   // 이중 슬릿
   const k = DSP.N * Math.pow(smooth(27.6, 35.6, t), 1.4); NW.dots.setCount(k); NW.newest.setEnabled(k > 1 && k < DSP.N - 1);
   if (k > 1) { const j = Math.floor(k) - 1; NW.newest.position.set(NW.dots._pos[j * 3], NW.dots._pos[j * 3 + 1], NW.dots._pos[j * 3 + 2]); }
@@ -649,16 +817,17 @@ const ST_Q = [
   { n: "양자수와 마디", t0: 21, t1: 28, d: H`오비탈은 양자수 $n, l, m_l$ 로 정해진다. 3s의 가운데 단면을 보면 둥근 마디가 $n-l-1 = 2$ 개, 3p에는 둥근 마디 1개와 평면 마디 1개가 있다. 전자에는 스핀 $m_s = \pm\tfrac{1}{2}$ 도 있다.` },
   { n: "다전자 원자와 주기율표", t0: 28, t1: 35, d: H`전자가 여러 개여도 오비탈 그림을 쓸 수 있다. 네온($1s^2 2s^2 2p^6$)처럼 전자는 에너지가 낮은 오비탈부터 채워지고(쌓음 원리), 한 오비탈에는 스핀이 반대인 전자가 2개까지만 들어간다(파울리 배타 원리). 이것이 <b>주기율표의 주기성</b>을 설명한다.` },
   { n: "측정하면 한 점, 모으면 구름", t0: 35, t1: 42, d: H`전자의 위치를 재면 매번 <b>한 점</b>에서 발견된다. 측정을 많이 모으면 전자 구름이 드러난다. 위치와 운동량은 동시에 정확히 정할 수 없다: $\Delta x\,\Delta p \ge \dfrac{\hbar}{2}$. 그래서 '궤도' 대신 '오비탈'이라 부른다.` }];
-const QX2 = [-27, -9, 9, 27], QX3 = [-36, -18, 0, 18, 36];
-const CAM_Q = [[v3(0, 0, 0), 17, -Math.PI / 2 - 0.3, 1.25], [v3(0, 0, 0), 62, -Math.PI / 2 - 0.1, 1.3], [v3(0, 0, 0), 78, -Math.PI / 2 - 0.1, 1.3], [v3(0, 0, 0), 46, -Math.PI / 2 - 0.25, 1.25], [v3(0, 0, 0), 21, -Math.PI / 2 - 0.3, 1.2], [v3(0, 0, 0), 15, -Math.PI / 2 - 0.3, 1.25]];
+const QX2 = [-33, -11, 11, 33], QX3 = [-46, -23, 0, 23, 46];
+const CAM_Q = [[v3(0, 0, 0), 17, -Math.PI / 2 - 0.3, 1.25], [v3(0, 0, 0), 74, -Math.PI / 2 - 0.1, 1.3], [v3(0, 0, 0), 90, -Math.PI / 2 - 0.1, 1.3], [v3(0, 0, 0), 46, -Math.PI / 2 - 0.25, 1.25], [v3(0, 0, 0), 21, -Math.PI / 2 - 0.3, 1.2], [v3(0, 0, 0), 15, -Math.PI / 2 - 0.3, 1.25]];
 const QG = [["1s"], ["2s", "2px", "2py", "2pz"], ["3dz2", "3dxz", "3dyz", "3dxy", "3dx2y2"], ["3s", "3pz"], [], ["1s"]];
 function buildQM() {
   sweep(); NQ.G = [[], [], [], [], [], []]; NQ.cache = {}; NQ.man = null;
   const nucAt = (c, k) => NQ.G[k].push(ball(0.22, c, emat(COL.p)));
-  NQ.G[0].push(cloud("1s", 16000, 1.6, V.Zero(), { size: 0.07, alpha: 0.5 }), ring(1.6, V.Zero(), emat("#ffd24a", 0.75), 0.025)); nucAt(V.Zero(), 0);
+  NQ.G[0].push(cloud("1s", 16000, 1.6, V.Zero(), { size: 0.07, alpha: 0.5 }), ring(1.6, V.Zero(), emat("#ffd24a", 0.75), 0.025), orbSurf("1s", 1.6, V.Zero(), { alpha: 0.12 })); nucAt(V.Zero(), 0);
   tag(H`보어 반지름 $a_0$`, qwin(0, 7, () => v3(1.6 * 0.72, 1.6 * 0.72 + 0.4, 0)), "hot");
-  QG[1].forEach((k, j) => { const c = v3(QX2[j], 0, 0); NQ.G[1].push(cloud(k, 11000, 0.9, c, { size: 0.12, alpha: 0.45 })); nucAt(c, 1); tag(H`$${ORBTEX[k]}$`, qwin(7, 14, () => c.add(v3(0, -9.6, 0))), "big"); });
-  QG[2].forEach((k, j) => { const c = v3(QX3[j], 0, 0); NQ.G[2].push(cloud(k, 10000, 0.55, c, { size: 0.13, alpha: 0.42 })); nucAt(c, 2); tag(H`$${ORBTEX[k]}$`, qwin(14, 21, () => c.add(v3(0, -10.5, 0))), "big"); });
+  const placed = (m, c) => { m.position.copyFrom(c); m._spin = true; return m; };
+  QG[1].forEach((k, j) => { const c = v3(QX2[j], 0, 0); NQ.G[1].push(placed(cloud(k, 12000, 0.9, V.Zero(), { size: 0.12, alpha: 0.4 }), c), orbSurf(k, 0.9, c, { alpha: 0.3 })); nucAt(c, 1); tag(H`$${ORBTEX[k]}$`, qwin(7, 14, () => c.add(v3(0, -9.6, 0))), "big"); });
+  QG[2].forEach((k, j) => { const c = v3(QX3[j], 0, 0); NQ.G[2].push(placed(cloud(k, 14000, 0.46, V.Zero(), { size: 0.12, alpha: 0.4 }), c), orbSurf(k, 0.46, c, { alpha: 0.3 })); nucAt(c, 2); tag(H`$${ORBTEX[k]}$`, qwin(14, 21, () => c.add(v3(0, -10, 0))), "big"); });
   [["3s", -11], ["3pz", 11]].forEach(([k, x]) => { const c = v3(x, 0, 0); NQ.G[3].push(cloud(k, 9000, 0.55, c, { size: 0.12, alpha: 0.6, cut: 0.9 })); nucAt(c, 3); tag(H`$${ORBTEX[k]}$ (가운데 단면)`, qwin(21, 28, () => c.add(v3(0, -11.5, 0))), "big"); });
   tag("둥근 마디", qwin(21, 28, () => v3(-11 + 0.55 * 1.9, 0.55 * 1.9 + 0.2, -0.2)), "dim"); tag("평면 마디", qwin(21, 28, () => v3(11 + 5.2, 0, 0)), "dim");
   // 네온: 1s² 2s² 2p⁶
@@ -677,9 +846,9 @@ function updQM(t, dt) {
   Object.entries(NQ.cache).forEach(([k, list]) => showAll(list, NQ.man === k));
   NQ.pick.setEnabled(st === 0 || st === 5 || !!NQ.man);
   if (!NQ.man) {
-    NQ.G[st].forEach((m) => { if (m._n) m.rotation.y = st === 3 ? 0 : 0.15 * Math.sin(WT * 0.3); });
+    NQ.G[st].forEach((m) => { if (m._spin) m.rotation.y = 0.5 * Math.sin(WT * 0.35); });
     if (st === 5) { const a = smooth(35.4, 41.6, t), k = 9000 * a * a; NQ.meas.setCount(k); NQ.dot.setEnabled(k > 1 && k < 8999); if (k > 1) { const j = Math.floor(k) - 1, P = NQ.meas._pos; NQ.dot.position.set(P[j * 3], P[j * 3 + 1], P[j * 3 + 2]); } }
-  } else { graphQM(t, st); NQ.cache[NQ.man].forEach((m) => { if (m._n) m.rotation.y = 0.15 * Math.sin(WT * 0.3); }); }
+  } else { graphQM(t, st); NQ.cache[NQ.man].forEach((m) => { if (m._spin || m._n) m.rotation.y = 0.5 * Math.sin(WT * 0.35); }); }
 }
 function graphQM(t, i) {
   const cv = $("graph"); if (!cv) return; const g = cv.getContext("2d"), W = cv.width, Hh = cv.height; g.clearRect(0, 0, W, Hh);
@@ -702,7 +871,7 @@ function graphQM(t, i) {
 function bindQM() {
   $("panel").querySelectorAll("[data-orb]").forEach((b) => (b.onclick = () => {
     const k = b.dataset.orb; setPlay(false); NQ.man = k;
-    if (!NQ.cache[k]) { const n = ORB[k][0], S = [0, 1.9, 1.15, 0.75][n]; NQ.cache[k] = [cloud(k, 24000, S, V.Zero(), { size: 0.09, alpha: 0.42 }), ball(0.25, V.Zero(), emat(COL.p))]; }
+    if (!NQ.cache[k]) { const n = ORB[k][0], S = [0, 1.9, 1.15, 0.75][n]; NQ.cache[k] = [cloud(k, 24000, S, V.Zero(), { size: 0.09, alpha: 0.36 }), orbSurf(k, S, V.Zero(), { alpha: 0.3 }), ball(0.25, V.Zero(), emat(COL.p))]; }
     $("panel").querySelectorAll("[data-orb]").forEach((x) => x.classList.toggle("on", x === b));
     camTo(V.Zero(), [0, 22, 36, 52][ORB[k][0]], -Math.PI / 2 - 0.35, 1.2);
     $("orbOut").innerHTML = orbInfo(k);
@@ -729,6 +898,7 @@ const INFO = {
   alpha: H`<b>α 입자</b> — 헬륨 원자핵(양성자 2 + 중성자 2), 전하 +2e. 전자보다 약 7300배 무거워 전자와 부딪혀서는 거의 꺾이지 않는다.`,
   thomson: H`<b>톰슨 모형(1904)</b> — (+)전하가 공 전체에 고르게 퍼져 있고 전자가 박혀 있다. 전하가 퍼져 있어 α 입자에 미치는 힘이 약하므로 큰 각 산란이 일어날 수 없다.`,
   atomAu: H`<b>금 원자</b> — 반지름 약 0.14 nm. 대부분이 빈 공간이고 전자가 퍼져 있다. 가운데에 아주 작은 핵이 있다.`,
+  micro: H`<b>현미경</b> — 황화 아연 막 바깥에서 섬광을 들여다보는 현미경. 가이거와 마스든은 현미경을 금박 둘레로 돌려 가며 산란각마다 섬광 수를 세었다.`,
   gun: H`<b>전자총</b> — 가열한 금속에서 나온 전자를 전압으로 가속해 쏜다.`,
   slit: H`<b>이중 슬릿</b> — 좁은 틈 두 개. 전자의 파동이 두 틈을 함께 지나 뒤에서 겹친다.`,
   dscreen: H`<b>검출 화면</b> — 전자는 언제나 <b>한 점</b>으로 도착한다. 도착 위치의 분포가 파동의 간섭 무늬를 따른다.`,
@@ -776,15 +946,16 @@ const TABS = {
         ${fact("양성자와 중성자", "1919년 러더포드가 양성자를 확인했고, 핵 속에 전하가 없는 입자가 있을 것이라 예언했다. 1932년 채드윅이 중성자를 발견했다.")}
       </section>
       ${selCard}` },
-  bohr: { name: "③ 보어 모형", unit: "s", build: buildBohr, update: updBohr, dur: 47, stages: ST_B, cam: CAM_B[0], onStage: (i) => { if (!NB.man) camTo(...CAM_B[i]); }, graph: (t, i) => graphBohr(t, i), bind: bindBohr,
-    meter: (t) => { const s = NB.man ? { n: NB.man.w < 0.9 ? NB.man.ni : NB.man.nf } : bohrState(t); return ["전자의 에너지", s.n >= 99 ? "0 eV (이온화)" : `n=${s.n} · ${EN(s.n).toFixed(2)} eV`]; },
+  bohr: { name: "③ 보어 모형", unit: "s", build: buildBohr, update: updBohr, dur: 72, stages: ST_B, cam: CAM_B[0], onStage: (i) => { if (!NB.man) camTo(...CAM_B[i]); }, graph: (t, i) => graphBohr(t, i), bind: bindBohr,
+    meter: (t) => { const P = NB.man ? bAt(NB.man.tb, NB.man.w) : bAt(NB.tb, t); return ["전자의 에너지", P.E > -0.3 ? `자유 전자 · ${P.E > 0.05 ? "+" : ""}${P.E.toFixed(2)} eV` : `n=${levelOf(P.E)} · ${P.E.toFixed(2)} eV`]; },
     panel: () => `<section class="card"><h2>보어 모형 — 선 스펙트럼의 비밀</h2>
-      <p>1913년 보어는 수소 원자의 전자가 <b>정해진 궤도</b>에서만 돌고, 궤도를 옮길 때 그 에너지 차이만큼의 빛을 흡수하거나 낸다고 가정했다. 궤도 반지름은 실제 비율($r \\propto n^2$)대로 그렸다.</p>${lg([[COL.p, "양성자"], [COL.e, "전자"], ["#ff2f2f", "빛알(색 = 파장)"]])}</section>
-      <section class="card"><h3>에너지 준위와 스펙트럼</h3><canvas id="graph" class="gr" width="500" height="600"></canvas><p style="font-size:12.5px">화살표는 전자가 내려오며 낸 빛이다. 아래 세 띠에 같은 빛이 선으로 찍힌다.</p></section>
+      <p>1913년 보어는 수소 원자의 전자가 <b>정해진 궤도</b>에서만 돌고, 궤도를 옮길 때 그 에너지 차이만큼의 빛을 흡수하거나 낸다고 가정했다. 궤도 반지름은 실제 비율($r \\propto n^2$)대로 그렸다. 화면 왼쪽 <b>에너지 사다리</b>에서 전자가 오르내리는 계단의 높이가 곧 흡수하거나 내는 빛의 에너지이다.</p>${lg([[COL.p, "양성자"], [COL.e, "전자"], ["#ff2f2f", "빛알(색 = 파장)"], ["#66e09a", "↑ 흡수"], ["#ffae6a", "↓ 방출"]])}</section>
+      <section class="card"><h3>방출 스펙트럼과 흡수 스펙트럼</h3><canvas id="graph" class="gr" width="500" height="470"></canvas><p style="font-size:12.5px">전자가 내려오며 낸 빛은 <b>방출</b> 띠에 밝은 선으로, 올라가며 받은 빛은 <b>흡수</b> 띠에 검은 선으로 찍힌다.</p></section>
       <section class="card"><h3>직접 전이시키기</h3>
-        <div class="man">처음 궤도 ${[2, 3, 4, 5, 6].map((n) => `<button type="button" data-ni="${n}">n=${n}</button>`).join("")}</div>
-        <div class="man">나중 궤도 ${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-nf="${n}">n=${n}</button>`).join("")}</div>
-        <div class="man"><button type="button" id="manGo" style="background:var(--acc);color:#04222a;font-weight:700;border:0">빛 내기 ▶</button></div>
+        <div class="man">처음 궤도 ${[1, 2, 3, 4, 5, 6].map((n) => `<button type="button" data-ni="${n}">n=${n}</button>`).join("")}</div>
+        <div class="man">나중 궤도 ${[1, 2, 3, 4, 5, 6].map((n) => `<button type="button" data-nf="${n}">n=${n}</button>`).join("")}</div>
+        <div class="man"><button type="button" id="manGo" style="background:var(--acc);color:#04222a;font-weight:700;border:0">빛 흡수 ▶</button></div>
+        <p style="font-size:12.5px">나중 궤도가 더 높으면 빛을 흡수해 올라가고, 더 낮으면 빛을 내며 내려온다.</p>
         <div id="manOut"></div></section>
       ${stagesCard()}
       ${eqCard("식", [[H`mvr = n\frac{h}{2\pi}\quad(n = 1, 2, 3, \dots)`, "양자 조건 (각운동량이 정해진 값만)"], [H`r_n = n^2 a_0,\quad a_0 = 0.053\ \text{nm}`, "보어 반지름 a₀"], [H`E_n = -\frac{13.6}{n^2}\ \text{eV}`, ""], [H`hf = \frac{hc}{\lambda} = E_{n_i} - E_{n_f}`, "진동수 조건: 나오는 빛의 에너지"], [H`\frac{1}{\lambda} = R\left(\frac{1}{n_f^{2}} - \frac{1}{n_i^{2}}\right),\quad R = 1.097\times10^{7}\ \text{m}^{-1}`, "뤼드베리 식: 보어 모형으로 R을 계산할 수 있다"]])}
@@ -825,7 +996,7 @@ const TABS = {
       ${selCard}` },
   qm: { name: "⑤ 현대 원자 모형", unit: "s", build: buildQM, update: updQM, dur: 42, stages: ST_Q, cam: CAM_Q[0], onStage: (i) => { if (!NQ.man) camTo(...CAM_Q[i]); }, graph: (t, i) => graphQM(t, i), bind: bindQM,
     panel: () => `<section class="card"><h2>현대 원자 모형 — 전자 구름과 오비탈</h2>
-      <p>1926년 슈뢰딩거가 전자의 파동 방정식을 세웠다. 그 해(파동 함수 $\\psi$)가 <b>오비탈</b>이다. 점 하나는 전자를 한 번 측정했을 때 발견될 수 있는 위치이다.</p>${lg([["#ffad5a", "ψ > 0"], ["#57b4ff", "ψ < 0"], [COL.p, "원자핵"]])}</section>
+      <p>1926년 슈뢰딩거가 전자의 파동 방정식을 세웠다. 그 해(파동 함수 $\\psi$)가 <b>오비탈</b>이다. 점 하나는 전자를 한 번 측정했을 때 발견될 수 있는 위치이다. 반투명한 막은 전자를 발견할 확률이 <b>90%</b>인 영역의 경계면(교과서의 오비탈 그림)이다.</p>${lg([["#ffad5a", "ψ > 0"], ["#57b4ff", "ψ < 0"], [COL.p, "원자핵"]])}</section>
       <section class="card"><h3>그래프</h3><canvas id="graph" class="gr" width="500" height="380"></canvas></section>
       <section class="card"><h3>오비탈 골라 보기</h3><div class="man">${Object.keys(ORB).map((k) => `<button type="button" data-orb="${k}">${ORBTXT[k]}</button>`).join("")}</div><div id="orbOut"></div></section>
       ${stagesCard()}
